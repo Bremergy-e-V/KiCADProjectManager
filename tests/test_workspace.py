@@ -160,3 +160,40 @@ def test_equivalent_kicad_pro_rewrite_is_not_a_change(setup):
     data["net_settings"]["net_colors"] = {"GND": "rgb(0, 0, 0)"}
     pro.write_text(json.dumps(data, indent=2))
     assert alice.changed_files(PROJECT) == ["motor.kicad_pro"]
+
+
+def test_duplicate_copies_project_under_new_name(setup, git, make_bare, tmp_path):
+    alice, _bob = setup
+    edit(alice, "motor.kicad_pcb", "(kicad_pcb)")
+    edit(alice, "Power.kicad_sch", "()")
+    alice.save(PROJECT, "Add board")
+    source = tmp_path / "checkout"
+    git.run("clone", "-q", "--depth", "1", str(alice.path_for(PROJECT)), str(source))
+    copy = Project("Motor Controller v2", "team/motor_v2", id="m2")
+    url = make_bare("motor_v2")
+    alice.duplicate(copy, url, "Motor Controller v2", source, PROJECT)
+
+    carol = Workspace(git, tmp_path / "carol")
+    carol.download(copy, url)
+    files = {p.name for p in carol.path_for(copy).iterdir()}
+    assert {"motor_v2.kicad_pro", "motor_v2.kicad_sch", "motor_v2.kicad_pcb", "Power.kicad_sch", ".gitignore"} <= files
+    assert not {"motor.kicad_pro", "motor.kicad_pcb"} & files
+    assert (carol.path_for(copy) / "README.md").read_text().startswith("# Motor Controller v2")
+    assert (alice.path_for(PROJECT) / "motor.kicad_pro").exists()  # original untouched
+
+
+def test_duplicate_requires_kicad_project(git, make_bare, tmp_path):
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(WorkspaceError):
+        Workspace(git, tmp_path / "ws").duplicate(Project("Y", "team/y"), make_bare("y"), "Y", tmp_path / "empty", Project("X", "team/x"))
+
+
+def test_copy_template_prefers_named_project(tmp_path: Path):
+    template = tmp_path / "template"
+    template.mkdir()
+    for name in ("Aaa.kicad_pro", "Main.kicad_pro", "Main.kicad_pcb", "Aaa.kicad_sch"):
+        (template / name).write_text("()")
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    copy_template(template, dest, "New", preferred="Main")
+    assert {p.name for p in dest.iterdir()} == {"Aaa.kicad_pro", "Aaa.kicad_sch", "New.kicad_pro", "New.kicad_pcb"}

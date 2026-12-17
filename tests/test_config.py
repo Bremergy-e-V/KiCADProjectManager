@@ -240,3 +240,14 @@ def test_partdb_round_trip_and_format():
     again.set_partdb_url("")
     assert again.to_dict()["format"] == 1
     assert "partdb_parent" not in again.to_dict()["folders"][0]["folders"][0]["projects"][0]
+
+
+def test_new_project_name_must_be_unique():
+    c = sample()
+    with pytest.raises(ConfigError, match="Customers/ACME"):
+        c.check_new_name("  motor CONTROLLER ")
+    with pytest.raises(ConfigError):
+        c.check_new_name(" ")
+    assert c.check_new_name(" Motor Controller v2 ") == "Motor Controller v2"
+    assert c.find_name("test jig")[1].id == "j"
+    assert c.find_name("Nothing") is None

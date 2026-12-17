@@ -487,6 +487,48 @@ class ImportProjectDialog(NewProjectDialog):
         return ""
 
 
+class DuplicateProjectDialog(NewProjectDialog):
+    """Copy a project into a new repository under a new name, in the same folder."""
+
+    def __init__(
+        self,
+        original: str,
+        owners: list[str],
+        default_owner: str,
+        default_private: bool,
+        folder: str,
+        taken_names: set[str],
+        taken_repos: set[str],
+        description: str = "",
+        parent=None,
+    ):
+        super().__init__(owners, default_owner, default_private, folder, parent=parent)
+        self.setWindowTitle(f"Duplicate {original}")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Duplicate")
+        self.open_after.setText("Open in KiCad when created")
+        self.open_after.setChecked(False)
+        self.taken_names = {n.strip().casefold() for n in taken_names}
+        self.taken_repos = {r.casefold() for r in taken_repos}
+        self.description.setText(description)
+        self.name.setPlaceholderText(f"e.g. {original} v2")
+        hint = QLabel(
+            f"Creates a new project with its own repository, starting from the newest version of '{original}' on the server. "
+            "Changes that are not saved to the server yet are not included."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: palette(placeholder-text);")
+        self.layout().insertWidget(0, hint)
+
+    def _check(self) -> str:
+        name = self.name.text().strip()
+        if name.casefold() in self.taken_names:
+            return f"There already is a project named '{name}'. Please choose a new name."
+        repo = f"{self.owner.currentText()}/{self.repo.text().strip()}"
+        if self.owner.currentIndex() >= 0 and repo.casefold() in self.taken_repos:
+            return f"The repository '{repo}' is already in the project list. Please choose another repository name."
+        return ""
+
+
 class AddExistingDialog(QDialog):
     def __init__(self, forge: Forge, already: set[str], folder: str, parent=None):
         super().__init__(parent)

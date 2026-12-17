@@ -292,6 +292,19 @@ class Workspace:
         self._publish(project, title, f"Import project {title}")
         return dest
 
+    def duplicate(self, project: Project, url: str, title: str, source: Path, original: Project) -> Path:
+        """Copy the project in ``source`` (a checkout of ``original``) into a new project and push it to the (empty) remote.
+
+        Files named after the original's ``.kicad_pro`` are renamed after the new project, like a template.
+        """
+        if not any(source.glob("*.kicad_pro")):
+            raise WorkspaceError(f"'{original.name}' ({original.repo}) contains no KiCad project (.kicad_pro) file.")
+        dest = self._init(project, url)
+        copy_template(source, dest, project.repo_name, preferred=original.repo_name)
+        (dest / "README.md").unlink(missing_ok=True)  # the copy gets its own README
+        self._publish(project, title, f"Duplicate {original.name} as {title}")
+        return dest
+
     def _init(self, project: Project, url: str) -> Path:
         dest = self.path_for(project)
         if dest.exists() and any(dest.iterdir()):
@@ -326,9 +339,12 @@ def _normalize_json(value):
     return value
 
 
-def copy_template(template: Path, dest: Path, base: str) -> None:
-    """Copy a template project, renaming files named after the template project."""
-    old = next(template.glob("*.kicad_pro")).stem
+def copy_template(template: Path, dest: Path, base: str, preferred: str = "") -> None:
+    """Copy a template project, renaming files named after the template project.
+
+    With several ``.kicad_pro`` files, the one named ``preferred`` is the project (see :func:`find_project_file`).
+    """
+    old = find_project_file(template, preferred).stem
     for src in template.rglob("*"):
         rel = src.relative_to(template)
         if ".git" in rel.parts:

@@ -285,6 +285,19 @@ class Config:
     def find_repo(self, repo: str) -> tuple[FolderPath, Project] | None:
         return next(((p, pr) for p, pr in self.iter_projects() if pr.repo.casefold() == repo.casefold()), None)
 
+    def find_name(self, name: str) -> tuple[FolderPath, Project] | None:
+        """The project displayed as ``name``, ignoring case and surrounding spaces."""
+        key = name.strip().casefold()
+        return next(((p, pr) for p, pr in self.iter_projects() if pr.name.strip().casefold() == key), None)
+
+    def check_new_name(self, name: str) -> str:
+        """``name`` as a valid project name that no project in the list uses yet."""
+        name = _check_name(name, "project")
+        existing = self.find_name(name)
+        if existing:
+            raise ConfigError(f"There already is a project named '{existing[1].name}' (folder '{format_path(existing[0])}').")
+        return name
+
     # -- folder operations ---------------------------------------------------
 
     def add_folder(self, parent: FolderPath, name: str) -> FolderPath:

@@ -46,6 +46,7 @@ from .dialogs import (
     AddExistingDialog,
     ConfigRepoDialog,
     ConnectDialog,
+    DuplicateProjectDialog,
     ImportProjectDialog,
     InitConfigDialog,
     NewProjectDialog,
@@ -1092,8 +1093,13 @@ class MainWindow(QMainWindow):
         setup: Callable[[Project, str], None],
         verb: str,
         error_title: str,
+        busy: str = "",
+        unique_name: bool = False,
     ) -> None:
-        """Create the repository, fill it with ``setup`` and add it to the project list."""
+        """Create the repository, fill it with ``setup`` and add it to the project list.
+
+        With ``unique_name``, the project is only added if no project in the list has its name.
+        """
         title = dialog.name.text().strip()
         owner, repo_name = dialog.owner.currentText(), dialog.repo.text().strip()
         project = Project(name=title, repo=f"{owner}/{repo_name}", description=dialog.description.text().strip())
@@ -1103,7 +1109,12 @@ class MainWindow(QMainWindow):
             info = self.forge.create_repo(owner, repo_name, project.description, private)
             self.repo_info[project.repo.casefold()] = info
             setup(project, self.clone_url(project.repo))
-            config = self.config_repo.mutate(lambda c, _r: c.add_project(parent, project), f"Add project {title}")
+            def add(c: Config, _r) -> None:
+                if unique_name:
+                    c.check_new_name(title)
+                c.add_project(parent, project)
+
+            config = self.config_repo.mutate(add, f"Add project {title}")
             return self._render_and_publish([project]) or config
 
         def done(config: Config):
@@ -1120,7 +1131,43 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, error_title, f"{error}{extra}")
             self.refresh()
 
-        self.runner.run(work, done, failed, label=f"{'Creating' if verb == 'Created' else 'Importing'} {title}…")
+        busy = busy or ("Creating" if verb == "Created" else "Importing")
+        self.runner.run(work, done, failed, label=f"{busy} {title}…")
+
+    def duplicate_project(self, pid: str) -> None:
+        """Copy the newest server version of a project into a new repository, in the same folder."""
+        parent, original = self._projects[pid]
+        owners = self._owners()
+        if owners is None:
+            return
+        owner = next((o for o in owners if o.casefold() == original.owner.casefold()), self.config.default_owner)
+        taken_names = {p.name for _, p in self.config.iter_projects()}
+        taken_repos = {p.repo for _, p in self.config.iter_projects()}
+        dialog = DuplicateProjectDialog(
+            original.name,
+            owners,
+            owner,
+            self.config.default_private,
+            format_path(parent),
+            taken_names,
+            taken_repos,
+            original.description,
+            self,
+        )
+        if not dialog.exec():
+            return
+        title = dialog.name.text().strip()
+
+        def setup(project: Project, url: str) -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp) / "source"
+                try:
+                    self.git.run("clone", "-q", "--depth", "1", self.clone_url(original.repo), str(source))
+                except GitError as e:
+                    raise WorkspaceError(f"Could not download '{original.name}' ({original.repo}):\n{e}") from None
+                self.workspace.duplicate(project, url, title, source, original)
+
+        self._create_project(dialog, parent, setup, "Duplicated", "Could not duplicate project", "Duplicating", unique_name=True)
 
     def revert_project(self, pid: str) -> None:
         project = self._projects[pid][1]
@@ -1488,6 +1535,7 @@ class MainWindow(QMainWindow):
                 menu.addAction("Revert to Server State…", lambda: self.revert_project(key))
                 menu.addSeparator()
                 menu.addAction("Update Preview", lambda: self.update_preview(key))
+                menu.addAction("Duplicate…", lambda: self.duplicate_project(key))
                 menu.addAction("Show Files", lambda: self.show_files(key))
                 menu.addAction(f"Open on {self.forge.label.split(' ')[0]}", lambda: self.open_on_server(key))
                 if self.config.template_of(self._projects[key][1].repo) is None:
